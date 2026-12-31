@@ -1,0 +1,27 @@
+# Dependencies, build output, and test coverage
+node_modules/
+dist/
+coverage/
+
+# Local credentials and agent settings
+.env
+.env.*
+!.env.example
+.aws/
+.agents/
+.codex/
+
+# Python prototype runtime files
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+save.json
+
+# Editor and operating system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*.log
