@@ -1,7 +1,12 @@
 import { Game, WORLD, COLORS, clamp, distance, escortRadius, BEACON_SCAN, PLANET_CORE } from './game.js';
 const canvas=document.querySelector('#game'),ctx=canvas.getContext('2d');
 const panel=document.querySelector('#panel'),welcome=panel.innerHTML;
-const ui=Object.fromEntries(['status','completion','lives','inventory','score','escort','sanctuary','coordinates','performance','notice'].map(id=>[id,document.getElementById(id)]));
+// Reuse the initial launch choices on every screen that starts a fresh world.
+const newWorldChoices = panel.querySelector('.start-actions').innerHTML
+  .replace('data-action="play"', 'data-action="new-normal"')
+  .replace('data-action="passive"', 'data-action="new-passive"');
+const SHIELD_RADIUS = { starting: 40, powerup: 16 };
+const ui=Object.fromEntries(['status','completion','lives','inventory','score','flight-time','escort','sanctuary','coordinates','performance','notice'].map(id=>[id,document.getElementById(id)]));
 let width=innerWidth,height=innerHeight,zoom=.5;
 let game=new Game(undefined,{w:width/zoom,h:height/zoom}),mode='welcome',debug=false,muted=false,noticeUntil=0,last=performance.now(),accumulator=0,hudTimer=0;
 let renderDirty = true;
@@ -64,6 +69,24 @@ function refreshPerformance(now) {
 }
 const keys=new Set();let padPrevious=[],padName='No controller';
 const stars=Array.from({length:500},()=>({x:Math.random()*2048,y:Math.random()*1536,r:Math.random()<.9?1:2,b:35+Math.random()*60}));
+// Decorative placement is independent of the simulation RNG and save state.
+const nebulaImage = new Image();
+let nebulaReady = false;
+nebulaImage.onload = () => { nebulaReady = true; renderDirty = true; };
+nebulaImage.src = new URL('../assets/images/Wispy Teal and Purple Nebula.png', import.meta.url).href;
+const nebulas = [];
+for (let row = 0; row <= 6; row++) {
+  for (let col = 0; col <= 8; col++) {
+    // Keep the starting area clear; preserve every other formation's placement.
+    if (col === 4 && row === 3) continue;
+    const variation = (col * 37 + row * 61) % 101 / 100;
+    const x = col * 10000 + 1200 + Math.sin(row * 7 + col * 3) * 1800;
+    const y = row * 10000 - 700 + Math.cos(col * 5 + row * 2) * 1800;
+    const frontier = clamp(Math.abs(x - WORLD.width / 2) / (WORLD.width / 2), 0, 1);
+    nebulas.push({ x, y, size: 6500 + variation * 2200,
+      angle: variation * Math.PI * 2, opacity: .13 + frontier * .07 });
+  }
+}
 const soundFiles={shoot:'shoot-default',explode:'explode-default',asteroid:'explode-asteroid',shield:'shield-default',discover:'discover-default'};
 const soundPools=Object.fromEntries(Object.entries(soundFiles).map(([key,name])=>[key,Array.from({length:key==='shoot'?6:3},()=>{const a=new Audio(`assets/audio/${name}.wav`);a.preload='auto';return a;})]));
 const lastSound={};let audioUnlocked=false;
@@ -140,9 +163,27 @@ function saveCompletion() {
 }
 const kinds=['shield','rapid','spread','boost','mine'];
 ui.inventory.innerHTML=kinds.map((kind,i)=>`<button data-power="${kind}" title="${kind} (${i+1})" style="color:${COLORS[kind]}"><kbd class="power-key">Key ${i+1}</kbd><b class="power-count">0</b><small class="power-label">${kind}</small><span class="power-timer"></span></button>`).join('');
-function setMode(next){syncThrusterSound(false);if(game.pendingRespawn&&next!=='new')next='respawn';else if(next==='playing'&&game.lives<=0)next='gameover';renderDirty=true;hudTimer=1;mode=next;keys.clear();mouseFiring=false;accumulator=0;panel.hidden=['playing','map'].includes(next);if(next==='welcome'){panel.innerHTML=welcome;refreshCompletionButtons();return;}if(next==='help'){panel.innerHTML=welcome;panel.querySelector('.primary').textContent='Resume flight';panel.querySelector('[data-action=passive]')?.remove();refreshCompletionButtons();return;}if(next==='playing'||next==='map')return;
+function formatFlightTime(seconds) {
+  const total = Math.floor(seconds + 1e-9);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  const secs = String(total % 60).padStart(2, '0');
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`;
+}
+function setMode(next){syncThrusterSound(false);if(game.pendingRespawn&&!['new','victory'].includes(next))next='respawn';else if(next==='playing'&&game.lives<=0)next='gameover';renderDirty=true;hudTimer=1;mode=next;keys.clear();mouseFiring=false;accumulator=0;panel.hidden=['playing','map'].includes(next);if(next==='welcome'){panel.innerHTML=welcome;refreshCompletionButtons();return;}if(next==='help'){panel.innerHTML=welcome;panel.querySelector('.primary').textContent='Resume flight';panel.querySelector('[data-action=passive]')?.remove();refreshCompletionButtons();return;}if(next==='playing'||next==='map')return;
   const container=document.createElement('div');container.className='panel-content';
   if(next==='objectives'){container.innerHTML='<p class="eyebrow">FLIGHT RECORD</p><h1>Objectives</h1>';for(const [text,done] of game.objectives()){const row=document.createElement('div');row.className='objective'+(done?' done':'');row.textContent=(done?'[✓] ':'[ ] ')+text;container.append(row);}}
+  else if(next==='victory') {
+    container.innerHTML='<p class="eyebrow">FLIGHT COMPLETE</p><h1>Flagship defeated</h1>';
+    const result = game.runResult;
+    const summary = document.createElement('p');
+    summary.textContent = `Final score: ${game.score.toLocaleString()} · Finish time: ${result ? formatFlightTime(result.time) : 'Unavailable for this older save'}`;
+    const details = document.createElement('p');
+    details.textContent = `${(result?.mode ?? (game.passive ? 'passive' : 'normal')) === 'passive' ? 'Passive' : 'Normal'} Mode${result ? ` · Objectives at finish: ${result.objectivesCompleted}/${result.objectivesTotal}` : ''}`;
+    const hint = document.createElement('p'); hint.className='small';
+    hint.textContent='Your score is locked. Continue exploring to finish remaining objectives. Save your flight to keep this result.';
+    container.append(summary,details,hint);
+  }
   else if(next==='complete') {
     container.innerHTML='<p class="eyebrow">ALL OBJECTIVES COMPLETE</p><h1>Sector complete</h1><p>Unlimited powerup charges unlocked. Durations and cooldowns still apply.</p>';
     const score=document.createElement('p');score.textContent=`Score: ${game.score.toLocaleString()}`;
@@ -160,21 +201,33 @@ function setMode(next){syncThrusterSound(false);if(game.pendingRespawn&&next!=='
   else if(next==='gameover'){container.innerHTML='<p class="eyebrow">SIGNAL LOST</p><h1>Game over</h1>';const p=document.createElement('p');p.textContent=`${game.death} destroyed your ship. Final score: ${game.score.toLocaleString()}`;container.append(p);}
   else if(next==='new'){container.innerHTML='<p class="eyebrow">NEW EXPEDITION</p><h1>New world?</h1><p>This replaces your current flight. Your saved game stays available.</p>';}
   else container.innerHTML='<p class="eyebrow">FLIGHT ON HOLD</p><h1>Paused</h1>';
-  const actions=document.createElement('div');actions.style.marginTop='28px';actions.innerHTML=next==='complete'?'<button class="primary" data-action="play">Continue exploring</button><button data-action="save-completion" hidden>Retry autosave</button>':next==='respawn'?'<button class="primary" data-action="respawn">Respawn</button><button data-action="save">Save flight</button>':next==='new'?'<button class="primary" data-action="new">Generate world</button><button data-action="play">Cancel</button>':next==='gameover'?'<button class="primary" data-action="new">Launch new world</button><button data-action="load">Load saved game</button>':'<button class="primary" data-action="play">Resume flight</button><button data-action="save">Save flight</button><button data-action="new-prompt">New world</button>';
-  if (completionAvailable && ['paused','gameover'].includes(next)) {
+  const actions=document.createElement('div');actions.className='start-actions';actions.style.marginTop='28px';actions.innerHTML=next==='victory'?'<button class="primary" data-action="play">Continue exploring</button><button data-action="save">Save flight</button>':next==='complete'?'<button class="primary" data-action="play">Continue exploring</button><button data-action="save-completion" hidden>Retry autosave</button>':next==='respawn'?'<button class="primary" data-action="respawn">Respawn</button><button data-action="save">Save flight</button>':next==='new'?`${newWorldChoices}<button data-action="play">Cancel</button>`:next==='gameover'?newWorldChoices:'<button class="primary" data-action="play">Resume flight</button><button data-action="save">Save flight</button><button data-action="new-prompt">New world</button>';
+  if (completionAvailable && next==='paused') {
     const load=document.createElement('button');load.dataset.action='load-completion';load.textContent='Load completion save';actions.append(load);
   }
-  container.append(actions);panel.replaceChildren(container);
+  if (game.bossDefeated && ['paused','gameover','complete','objectives'].includes(next)) {
+    const results = document.createElement('button');results.dataset.action='results';results.textContent='View flight results';actions.append(results);
+  }
+  container.append(actions);panel.replaceChildren(container);refreshCompletionButtons();
+}
+function startFlight(passive, fresh = true) {
+  if (fresh) game = new Game(undefined, { w: width / zoom, h: height / zoom });
+  game.passive = passive;
+  if (passive) { game.timers.shield = 0; game.spawnShield = false; }
+  resize();
+  setMode('playing');
+  notify(passive ? 'Passive Mode · Hits cost up to 50 points. Shields protect your score.' : `Normal Mode · New world / seed ${game.seed}`);
 }
 function action(name){
   unlockAudio();
   if(name==='save'){try{localStorage.setItem('disasteroid.save.v1',game.save());notify('✓ Flight saved in this browser.');}catch{notify('Save failed: browser storage is unavailable or full.');}return;}
   if(name==='load'||name==='load-completion'){try{const data=localStorage.getItem(name==='load-completion'?COMPLETION_SAVE_KEY:'disasteroid.save.v1');if(!data){notify('No saved flight in this slot yet.');return;}const loaded=Game.load(data);game=loaded;resize();setMode(game.lives>0?'playing':'gameover');notify(name==='load-completion'?'Completion save restored.':'Saved flight restored.');}catch{notify('Could not load this save. Your current flight is unchanged.');}return;}
+  if(name==='results'){if(game.bossDefeated)setMode('victory');return;}
   if(name==='save-completion'){saveCompletion();return;}
-  if(name==='new'){game=new Game(undefined,{w:width/zoom,h:height/zoom});resize();setMode('playing');notify(`New world / seed ${game.seed}`);return;}
+  if(name==='new-normal'||name==='new-passive'){if(mode==='new'||mode==='gameover')startFlight(name==='new-passive');return;}
   if(name==='respawn'){if(game.respawn())setMode('playing');return;}
   if(name==='new-prompt'){setMode('new');return;}
-  if(name==='passive'&&mode==='welcome'){game.passive=true;game.timers.shield=10;game.spawnShield=true;setMode('playing');notify('Passive Mode · Permanent shield');return;}
+  if(name==='passive'&&mode==='welcome'){startFlight(true,false);return;}
   if(name==='play'){setMode(game.lives>0?'playing':'gameover');return;}
   if(name==='pause'){if(mode==='welcome')return;setMode(mode==='playing'?'paused':'playing');return;}
   if(name==='map'){if(mode==='welcome'||game.lives<=0)return;setMode(mode==='map'?'playing':'map');return;}
@@ -301,8 +354,23 @@ function sideThrusters(ship, strafe, braking) {
   }
   ctx.restore();
 }
+function drawNebulas() {
+  if (!nebulaReady) return;
+  for (const cloud of nebulas) {
+    // A bounding circle includes the corners of the rotated texture.
+    if (!visible({ x: cloud.x, y: cloud.y, r: cloud.size * Math.SQRT1_2 })) continue;
+    const p = screen(cloud), size = cloud.size * zoom;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(cloud.angle);
+    ctx.globalAlpha = cloud.opacity;
+    ctx.drawImage(nebulaImage, -size / 2, -size / 2, size, size);
+    ctx.restore();
+  }
+}
 function renderWorld(){
   ctx.fillStyle='#05070a';ctx.fillRect(0,0,width,height);
+  drawNebulas();
   const tileW=2048,tileH=1536,ox=(((-game.ship.x*.18)%tileW)+tileW)%tileW,oy=(((-game.ship.y*.18)%tileH)+tileH)%tileH;
   for(let tx=ox-tileW;tx<width;tx+=tileW)for(let ty=oy-tileH;ty<height;ty+=tileH)for(const s of stars){const x=s.x+tx,y=s.y+ty;if(x<0||y<0||x>width||y>height)continue;ctx.fillStyle=`rgb(${s.b},${s.b},${s.b})`;ctx.fillRect(x,y,s.r,s.r);}
   drawSectorBoundary();
@@ -324,7 +392,7 @@ function renderWorld(){
     const color = captured ? COLORS.captured : '#ffbe78';
     line([[p.x,p.y-12],[p.x+12,p.y],[p.x,p.y+12],[p.x-12,p.y]],color,2);
     circle(p.x,p.y,4,color,false,1);
-    label(captured ? 'CORE CAPTURED' : `PLANET CORE +${PLANET_CORE.points}`,p.x,p.y-30,color,10,'center');
+    label(captured ? 'CORE CAPTURED' : (game.bossDefeated ? 'PLANET CORE' : `PLANET CORE +${PLANET_CORE.points}`),p.x,p.y-30,color,10,'center');
     ctx.save();ctx.setLineDash([6,8]);
     circle(p.x,p.y,PLANET_CORE.radius*zoom,'#765b3b',false,1);ctx.restore();
     if (game.lives>0&&!game.pendingRespawn&&distance(game.ship,planet)<=PLANET_CORE.radius)
@@ -387,7 +455,7 @@ function renderWorld(){
   for(const o of game.pickupGrid.query(game.ship.x,game.ship.y,Math.hypot(width,height)/(2*zoom)+30))if(!o.dead&&visible(o)){const p=screen(o),color=COLORS[o.kind];if(o.kind==='boost_canister'){ctx.strokeStyle=color;ctx.lineWidth=2;ctx.strokeRect(p.x-13,p.y-13,26,26);ctx.lineWidth=1;ctx.strokeRect(p.x-5,p.y-5,10,10);}else{circle(p.x,p.y,12,color);circle(p.x,p.y,3,color,true);}}
   for(const p of game.particles)if(visible(p)){const v=screen(p);ctx.globalAlpha=clamp(p.ttl/1.2,0,1);line([[v.x,v.y],[v.x+Math.cos(p.angle)*8,v.y+Math.sin(p.angle)*8]],p.color,1.5,false);}ctx.globalAlpha=1;
   for(const p of game.popups)if(visible(p)){const v=screen(p);ctx.globalAlpha=clamp(p.ttl/.75,0,1);label(p.text,v.x,v.y,p.color,12,'center');}ctx.globalAlpha=1;
-  if(game.lives>0&&!game.pendingRespawn){if(game.timers.shield>0)circle(width/2,height/2,game.spawnShield||game.god?40:16,game.god?COLORS.boss:COLORS.shield,false,1);vessel(game.ship,'#e6e6e6',1,game.thrust,shipShape,game.timers.boost>0);if(game.braking||game.strafe)sideThrusters(game.ship,game.strafe,game.braking);}
+  if(game.lives>0&&!game.pendingRespawn){if(game.timers.shield>0)circle(width/2,height/2,game.spawnShield||game.god?SHIELD_RADIUS.starting:SHIELD_RADIUS.powerup,game.god?COLORS.boss:COLORS.shield,false,2);else if(game.passive){ctx.save();ctx.setLineDash([3,5]);circle(width/2,height/2,SHIELD_RADIUS.starting,game.passiveHitCooldown>.75?COLORS.enemy:'#456580',false,1);ctx.restore();}vessel(game.ship,'#e6e6e6',1,game.thrust,shipShape,game.timers.boost>0);if(game.braking||game.strafe)sideThrusters(game.ship,game.strafe,game.braking);}
   const nearest=game.landmarks.filter(l=>l.kind==='planet'&&game.discovered.includes(l.id)).sort((a,b)=>distance(a,game.ship)-distance(b,game.ship))[0];
   if(nearest&&!visible(nearest)){const angle=Math.atan2(nearest.y-game.ship.y,nearest.x-game.ship.x),d=Math.min((width/2-40)/Math.max(.001,Math.abs(Math.cos(angle))),(height/2-150)/Math.max(.001,Math.abs(Math.sin(angle))));ctx.save();ctx.translate(width/2+Math.cos(angle)*d,height/2+Math.sin(angle)*d);ctx.rotate(angle);line([[-8,-5],[0,0],[-8,5]],COLORS.planet,2,false);ctx.restore();}
 }
@@ -400,12 +468,13 @@ function renderMap(){
   const q=p(game.ship);circle(q.x,q.y,4,COLORS.shield,true);circle(q.x,q.y,8,COLORS.shield,false,1);
   label('SECTOR MAP / FLIGHT PAUSED',width/2,135,'#e6e6e6',14,'center');label('Blue: you · Green: planets · Brown: freighters · Gold: flagship',width/2,height-62,'#82909a',11,'center');label('M to return to flight',width/2,height-44,'#78c8ff',11,'center');
 }
-function updateHUD(){ui.lives.textContent=`Lives ${'△ '.repeat(Math.max(0,game.lives))}`;ui.score.textContent=`Score ${game.score.toLocaleString()}`;
+function updateHUD(){ui.lives.textContent=`Lives ${'△ '.repeat(Math.max(0,game.lives))}`;ui.score.textContent=`${game.bossDefeated ? 'Final score' : 'Score'} ${game.score.toLocaleString()}`;
+  ui['flight-time'].textContent = game.bossDefeated ? `Finish time ${game.runResult ? formatFlightTime(game.runResult.time) : 'unavailable'}` : `Flight time ${formatFlightTime(game.time)}`;
   ui.escort.hidden = game.escortMultiplier() !== 3;
   ui.sanctuary.hidden = !game.inSanctuary();
   for (const b of ui.inventory.children) {
     const kind = b.dataset.power, count = game.sectorComplete ? '∞' : game.stock[kind];
-    const timer = kind === 'shield' && game.passive ? '∞' : game.timers[kind] > 0 ? `${game.timers[kind].toFixed(1)}s` : '';
+    const timer = game.timers[kind] > 0 ? `${game.timers[kind].toFixed(1)}s` : kind === 'shield' && game.passive ? 'Passive' : '';
     b.querySelector('.power-count').textContent = count;
     b.querySelector('.power-label').textContent = kind;
     b.querySelector('.power-timer').textContent = timer;
@@ -413,7 +482,7 @@ function updateHUD(){ui.lives.textContent=`Lives ${'△ '.repeat(Math.max(0,game
     b.style.opacity = count || timer ? '1' : '.6';
   }
   ui.coordinates.textContent=`XY: ${Math.round(game.ship.x).toLocaleString()} : ${Math.round(game.ship.y).toLocaleString()}`;
-  ui.status.textContent=`SEED ${game.seed}`;
+  ui.status.textContent=`SEED ${game.seed}${game.passive ? ' · PASSIVE' : ''}`;
   ui.completion.hidden = !game.sectorComplete;
 }
 function frame(now){
@@ -425,7 +494,9 @@ function frame(now){
   if (mode === 'playing') {
     accumulator += elapsed;
     while (accumulator >= 1 / 60) {
+      const wasDefeated = game.bossDefeated;
       game.update(1 / 60, controls); accumulator -= 1 / 60;
+      if (!wasDefeated && game.bossDefeated) { setMode('victory'); break; }
       if (game.pendingRespawn || game.lives <= 0) {
         setMode(game.pendingRespawn ? 'respawn' : 'gameover');
         break;
@@ -437,8 +508,8 @@ function frame(now){
   for (const event of game.events.splice(0)) {
     sound(event.type === 'scan' || event.type === 'core' ? { ...event, type: 'discover' } : event);
     if (event.type === 'discover') notify(`Planet discovered / ${game.discovered.length} charted`);
-    if (event.type === 'scan') notify(`Beacon ${event.code} captured · +${BEACON_SCAN.points} points`);
-    if (event.type === 'core') notify(`Planet core captured · +${PLANET_CORE.points} points`);
+    if (event.type === 'scan') notify(`Beacon ${event.code} captured${game.bossDefeated ? '' : ` · +${BEACON_SCAN.points} points`}`);
+    if (event.type === 'core') notify(`Planet core captured${game.bossDefeated ? '' : ` · +${PLANET_CORE.points} points`}`);
   }
   // A static menu/map keeps its last canvas frame. Continue polling input so
   // controllers can resume immediately without running the renderer underneath.

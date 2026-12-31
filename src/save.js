@@ -4,7 +4,7 @@ const MAX_COUNT = Number.MAX_SAFE_INTEGER;
 const powers = ['shield', 'boost', 'spread', 'mine', 'rapid'];
 const stateKeys = new Set([
   'seed', 'time', 'score', 'lives', 'kills', 'boosts', 'powerUses', 'mineKills', 'bossDefeated', 'sectorComplete', 'god', 'passive', 'death',
-  'ship', 'spawnShield', 'pendingRespawn', 'stock', 'timers', 'asteroids', 'enemies', 'bullets', 'mines',
+  'ship', 'spawnShield', 'pendingRespawn', 'passiveHitCooldown', 'runResult', 'stock', 'timers', 'asteroids', 'enemies', 'bullets', 'mines',
   'cargo', 'particles', 'popups', 'landmarks', 'pickups', 'freighters', 'discovered', 'beacons',
   'spawnAsteroid', 'spawnEnemy', 'escortsAlerted', 'view', 'boss', 'thrust', 'braking', 'strafe'
 ]);
@@ -67,8 +67,20 @@ export function validateSave(data, world) {
     for (const kind of ['shield', 'rapid', 'spread']) integer(s.powerUses[kind], `powerUses.${kind}`);
   }
   for (const key of ['bossDefeated', 'god', 'escortsAlerted']) boolean(s[key], key);
+  if (s.runResult != null) {
+    const result = s.runResult;
+    object(result, 'runResult');
+    integer(result.score, 'runResult.score');
+    number(result.time, 'runResult.time', 0, s.time);
+    requireValid(['normal', 'passive'].includes(result.mode), 'runResult.mode');
+    integer(result.objectivesTotal, 'runResult.objectivesTotal', 11, 11);
+    integer(result.objectivesCompleted, 'runResult.objectivesCompleted', 1, result.objectivesTotal);
+    requireValid(s.bossDefeated && result.score === s.score, 'runResult.score');
+    requireValid(result.mode === (s.passive ? 'passive' : 'normal'), 'runResult.mode');
+  }
   for (const key of ['spawnShield', 'pendingRespawn', 'passive', 'sectorComplete', 'thrust', 'braking']) optionalBoolean(s, key, 'state');
   if ('strafe' in s) number(s.strafe, 'strafe', -2, 2);
+  if ('passiveHitCooldown' in s) number(s.passiveHitCooldown, 'passiveHitCooldown', 0, 1);
   requireValid(!s.pendingRespawn || (s.lives > 0 && s.lives < 5), 'pendingRespawn');
   text(s.death, 'death');
   body(s.ship, 'ship', world);

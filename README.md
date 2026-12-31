@@ -2,6 +2,8 @@
 
 A browser remake of the Pygame prototype in `main.py`. Simple vector outlines, a bounded 80,000 × 60,000 world, and momentum-based flight. The Python original and supplied WAV assets are preserved.
 
+Faint teal-and-violet nebulas sit behind the stars at fixed locations, with slightly stronger visibility toward the left/right frontier. They are decorative only and do not affect flight, combat, or saves. The renderer reuses one image and skips offscreen formations.
+
 ## Run
 
 Requires Node.js 20 or newer. No dependencies or build step.
@@ -10,7 +12,7 @@ Requires Node.js 20 or newer. No dependencies or build step.
 npm start
 ```
 
-Open http://localhost:8080 and select **Launch ship**, or choose **Passive Mode** for a permanent starting shield (shown as ∞). Passive Mode persists in saved flights; other gameplay remains active. Use `PORT=8081 npm start` to choose another port. The development server listens on the local machine only. Serve the directory over HTTP; opening `index.html` as a file will not load its JavaScript modules reliably.
+Open http://localhost:8080 and select **Normal Mode**, or choose **Passive Mode** to survive every hit while losing up to 50 points per unshielded hit (score never drops below zero), at most once per second. Its faint dashed blue ring uses the same radius as the normal starting shield and flashes red when hit. Shield powerups provide eight seconds of score protection, shown as a bright solid ring with a countdown. Passive Mode and the hit cooldown persist in saved flights; older passive saves migrate automatically. The new-world chooser and Game Over screen offer the same Normal/Passive and load choices as the initial screen. Use `PORT=8081 npm start` to choose another port. The development server listens on the local machine only. Serve the directory over HTTP; opening `index.html` as a file will not load its JavaScript modules reliably.
 
 ## Controls
 
@@ -38,7 +40,7 @@ Open http://localhost:8080 and select **Launch ship**, or choose **Passive Mode*
 
 Aim with the mouse pointer or either controller stick. Stick aiming has a dead zone and holds your heading when released; moving the mouse resumes mouse aiming. A/D strafe, W thrusts, S or Shift brakes, and Space or holding left-click on the game canvas fires. Controller buttons handle thrust, braking, firing, strafing, and all five powerups.
 
-Use the toolbar for save/load if your browser reserves function keys. Click Launch once to enable sound. Controllers must expose the browser's `standard` mapping; press a button to let the browser detect one. Physical controller behavior and audio volume still need a hands-on check. Touch controls are not implemented.
+Use the toolbar for save/load if your browser reserves function keys. Choose a mode once to enable sound. Controllers must expose the browser's `standard` mapping; press a button to let the browser detect one. Physical controller behavior and audio volume still need a hands-on check. Touch controls are not implemented.
 
 ## Gameplay
 
@@ -93,3 +95,5 @@ Completing all eleven objectives pauses once on a **Sector complete** screen and
 Player bullet hits on any flagship escort or the flagship, and mine blasts that destroy escorts or damage the flagship, permanently alert the group regardless of distance. Alerted escorts and the flagship pursue the player; the flagship can fire while its escorts are alive. Escorts still make the flagship invulnerable until they are destroyed. The alert persists in saves.
 
 Sector boundaries are marked by amber navigation buoys every 800 WU linked by a blue force field. The existing hard stop remains. Only visible edge segments and buoys are drawn; the markers add no simulation entities or collision checks.
+
+Defeating the flagship finishes the scored run. Its final hit and destruction bonus count before the score and accumulated active flight time are locked. A results screen records Normal/Passive Mode and objectives completed at victory; choose **Continue exploring** to finish other objectives and unlock the existing sector-completion reward. Later combat, captures, and passive hits no longer change the final score. Flight time advances with the simulation, excluding pauses, menus, respawn screens, and time away; saves preserve accumulated time. Save the flight from the results screen to retain the result, and revisit it from the pause menu. Loading a finished flight does not replay the victory screen. Older saves with an already-defeated flagship keep their current score but show no finish time, because the original victory time was not recorded.

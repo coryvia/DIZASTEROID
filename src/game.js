@@ -56,6 +56,8 @@ export class Game {
   constructor(seed=Date.now()>>>0, view={w:2048,h:1536}) {
     this.seed=seed>>>0;this.rng=new Random(seed);this.time=0;this.score=0;this.lives=5;this.kills=0;this.boosts=0;this.powerUses={shield:0,rapid:0,spread:0};this.mineKills=0;this.bossDefeated=false;this.sectorComplete=false;this.god=false;this.passive=false;this.death='';this.events=[];
     this.ship=body(40000,30000);this.ship.angle=-Math.PI/2;
+    this.passiveHitCooldown=0;
+    this.runResult=null;
     this.pendingRespawn=false;this.spawnShield=true;this.stock={shield:0,boost:0,spread:0,mine:0,rapid:0};this.timers={shield:10,boost:0,spread:0,rapid:0,fire:0,mine:0};
     this.cargo=[];this.asteroids=[];this.enemies=[];this.bullets=[];this.mines=[];this.particles=[];this.popups=[];this.landmarks=[];this.pickups=[];this.freighters=[];this.discovered=[];this.beacons=[];this.spawnAsteroid=0;this.spawnEnemy=0;this.escortsAlerted=false;
     this.view={...view};this.generate();
@@ -117,8 +119,7 @@ export class Game {
     if (c.dead) return;
     c.hp = Math.max(0, c.hp - CARGO.damage);
     const points = c.hp > 0 ? CARGO.hitPoints : CARGO.points - (CARGO.armor / CARGO.damage - 1) * CARGO.hitPoints;
-    this.score += points;
-    this.popup(c, `+${points}`, COLORS.cargo);
+    this.awardPoints(points, c, `+${points}`, COLORS.cargo);
     if (c.hp === 0) {
       c.dead = true;
       this.event('explode', c);
@@ -187,11 +188,16 @@ export class Game {
     if(kind==='boost')this.boosts++;if(kind==='shield'){this.spawnShield=false;this.event('shield');}return true;
   }
   fire(o,enemy=false,angle=o.angle,boss=false) {
-    const speed=enemy?(boss?380:400*(o.elite?1.2:1)):520;
+    const speed=enemy?(boss?380:400*(o.elite?1.2:1)):598;
     this.bullets.push({...body(o.x+Math.cos(angle)*(o.r+4),o.y+Math.sin(angle)*(o.r+4),boss?6:2),vx:Math.cos(angle)*speed+o.vx*(enemy?.2:1),vy:Math.sin(angle)*speed+o.vy*(enemy?.2:1),ttl:enemy?2:3.3,enemy});
   }
   burst(o,color) { for(let i=0;i<9&&this.particles.length<180;i++){const a=this.rng.range(0,TAU),speed=this.rng.range(30,120);this.particles.push({...body(o.x,o.y),vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,ttl:1.2,angle:a,color});} }
   popup(o,text,color='#fff') { if(this.popups.length<35)this.popups.push({x:o.x,y:o.y,text:String(text),ttl:.75,color}); }
+  awardPoints(points, target, text = points, color = '#fff') {
+    if (this.bossDefeated) return;
+    this.score += points;
+    if (target) this.popup(target, text, color);
+  }
   escortMultiplier(target = this.ship, contact = 1) {
     if (this.lives <= 0 || this.pendingRespawn) return 1;
     const within = (object, freighter) => {
@@ -205,13 +211,39 @@ export class Game {
   }
   split(a,scoring=false,multiplier=1) {
     if(a.dead)return;a.dead=true;if(scoring)this.event('asteroid',a);
-    if(scoring){const score=10*(5-a.size)*multiplier;this.score+=score;this.popup(a,multiplier===3?`${score} ×3`:score,COLORS.boost);}
+    if(scoring){const score=10*(5-a.size)*multiplier;this.awardPoints(score,a,multiplier===3?`${score} ×3`:score,COLORS.boost);}
     if(a.size>1)for(let i=0;i<2;i++){const b=this.asteroid(a.size-1,a.x,a.y),angle=Math.atan2(a.vy,a.vx)+this.rng.range(-.9,.9),speed=Math.hypot(a.vx,a.vy)*1.2;b.vx=Math.cos(angle)*speed;b.vy=Math.sin(angle)*speed;this.asteroids.push(b);}
   }
-  killEnemy(e,credit=true,multiplier=1,mine=false) {if(e.dead)return;if(credit&&e.escort)this.escortsAlerted=true;e.dead=true;if(credit){this.kills++;if(mine)this.mineKills++;const score=(80+(e.elite?100:0))*multiplier;this.score+=score;this.popup(e,multiplier===3?`${score} ×3`:score,COLORS.enemy);}this.event('explode',e);this.burst(e,e.elite?COLORS.elite:COLORS.enemy);}
-  damageBoss(multiplier=1,mine=false) {if(!this.boss||this.enemies.some(e=>e.escort&&!e.dead))return;this.escortsAlerted=true;this.boss.hp-=10;this.score+=10*multiplier;this.popup(this.boss,multiplier===3?'30 ×3':10,COLORS.boss);if(this.boss.hp<=0){this.event('explode',this.boss);this.burst(this.boss,COLORS.boss);this.boss=null;this.bossDefeated=true;if(mine)this.mineKills++;this.score+=900*multiplier;}}
+  killEnemy(e,credit=true,multiplier=1,mine=false) {if(e.dead)return;if(credit&&e.escort)this.escortsAlerted=true;e.dead=true;if(credit){this.kills++;if(mine)this.mineKills++;const score=(80+(e.elite?100:0))*multiplier;this.awardPoints(score,e,multiplier===3?`${score} ×3`:score,COLORS.enemy);}this.event('explode',e);this.burst(e,e.elite?COLORS.elite:COLORS.enemy);}
+  damageBoss(multiplier=1,mine=false) {
+    if (!this.boss || this.enemies.some(e => e.escort && !e.dead)) return;
+    this.escortsAlerted = true;
+    this.boss.hp -= 10;
+    this.awardPoints(10 * multiplier, this.boss, multiplier === 3 ? '30 ×3' : 10, COLORS.boss);
+    if (this.boss.hp <= 0) {
+      this.event('explode', this.boss);
+      this.burst(this.boss, COLORS.boss);
+      this.boss = null;
+      if (mine) this.mineKills++;
+      this.awardPoints(900 * multiplier);
+      this.bossDefeated = true;
+      const objectives = this.objectives();
+      this.runResult = { score: this.score, time: this.time,
+        mode: this.passive ? 'passive' : 'normal',
+        objectivesCompleted: objectives.filter(([, done]) => done).length,
+        objectivesTotal: objectives.length };
+    }
+  }
   die(cause) {
-    if (this.timers.shield > 0 || this.god || this.passive || this.lives <= 0 || this.pendingRespawn) return;
+    if (this.timers.shield > 0 || this.god || this.lives <= 0 || this.pendingRespawn) return;
+    if (this.passive) {
+      if (this.passiveHitCooldown > 0) return;
+      const lost = this.bossDefeated ? 0 : Math.min(50, this.score);
+      this.score -= lost;
+      this.passiveHitCooldown = 1;
+      this.popup(this.ship, lost ? `−${lost}` : 'HIT', COLORS.enemy);
+      return;
+    }
     this.event('explode'); this.burst(this.ship, '#eee');
     this.lives--; this.death = cause;
     this.pendingRespawn = this.lives > 0;
@@ -254,8 +286,7 @@ export class Game {
       const next = progress + dt;
       beacon.scanTime = next >= BEACON_SCAN.duration - 1e-9 ? BEACON_SCAN.duration : next;
       if (beacon.scanTime === BEACON_SCAN.duration) {
-        this.score += BEACON_SCAN.points;
-        this.popup(beacon, `+${BEACON_SCAN.points}`, COLORS.captured);
+        this.awardPoints(BEACON_SCAN.points, beacon, `+${BEACON_SCAN.points}`, COLORS.captured);
         this.events.push({ type: 'scan', x: beacon.x, y: beacon.y, code: beacon.code });
       }
     }
@@ -269,8 +300,7 @@ export class Game {
       const next = progress + dt;
       planet.coreScanTime = next >= PLANET_CORE.duration - 1e-9 ? PLANET_CORE.duration : next;
       if (planet.coreScanTime === PLANET_CORE.duration) {
-        this.score += PLANET_CORE.points;
-        this.popup(planet, `+${PLANET_CORE.points}`, COLORS.captured);
+        this.awardPoints(PLANET_CORE.points, planet, `+${PLANET_CORE.points}`, COLORS.captured);
         this.events.push({ type: 'core', x: planet.x, y: planet.y });
       }
     }
@@ -278,7 +308,9 @@ export class Game {
   update(dt,input={}) {
     if(this.lives<=0||this.pendingRespawn)return;this.time+=dt;const s=this.ship;
     for(const k of Object.keys(this.timers))this.timers[k]=Math.max(0,this.timers[k]-dt);
-    if(this.god||this.passive)this.timers.shield=10;
+    this.passiveHitCooldown = Math.max(0, this.passiveHitCooldown - dt);
+    if (this.passiveHitCooldown < 1e-9) this.passiveHitCooldown = 0;
+    if(this.god)this.timers.shield=10;
     const mult=this.timers.boost>0?1.5:1;
     s.angle+=(input.turn||0)*200*Math.PI/180*dt;
     if(input.aim!=null)s.angle=turn(s.angle,input.aim,320*Math.PI/180*dt);
@@ -347,7 +379,7 @@ export class Game {
       else if (target.kind === 'enemy') {
         if (target.escort) this.escortsAlerted = true;
         if (target.shield > 0) {
-          target.shield--; if (target.shield === 0) target.provoked = true; this.score += 20 * multiplier; this.popup(target, multiplier === 3 ? '60 ×3' : 20, COLORS.shield);
+          target.shield--; if (target.shield === 0) target.provoked = true; this.awardPoints(20 * multiplier, target, multiplier === 3 ? '60 ×3' : 20, COLORS.shield);
         } else this.killEnemy(target, true, multiplier);
       } else if (target.kind === 'cargo') this.damageCargo(target);
       else if (target.kind === 'boss') {
@@ -398,6 +430,14 @@ export class Game {
     if (typeof text !== 'string' || text.length > 8 * 1024 * 1024) throw new Error('Invalid save size');
     const data = JSON.parse(text);
     const s = validateSave(data, WORLD);
+    // Old passive saves kept the normal shield timer permanently filled.
+    if (s.passive && s.passiveHitCooldown === undefined) {
+      s.timers.shield = 0;
+      s.spawnShield = false;
+    }
+    s.passiveHitCooldown ??= 0;
+    // Legacy completed flights have no recoverable flagship finish time.
+    s.runResult ??= null;
     const g=Object.assign(Object.create(Game.prototype),s);g.rng=new Random(data.rng);g.pendingRespawn ??= false;g.passive ??= false;g.sectorComplete ??= false;g.powerUses ??= {shield:0,rapid:0,spread:0};g.mineKills ??= 0;g.spawnShield ??= g.time<10||g.timers.shield>8;g.events=[];if(!g.cargo)g.generateCargo();g.reindex();return g;
   }
 }
